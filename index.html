@@ -1609,14 +1609,14 @@
       try{
         assignSourceIfNeeded();
 
-        v8Trace("prime before muted play");
-        audio.muted = true;
+        v8Trace("prime before unmuted play (V8.2)");
+        audio.muted = false;
         await withTimeout(audio.play(), 12000, "Audio priming timeout");
 
         v8Trace("prime play resolved");
 
-        // V8.1 test: a resolved play() is not proof that media has advanced.
-        // Keep the prime muted and require real progress before pause/reset.
+        // V8.2 test: a resolved play() is not proof that media has advanced.
+        // Prime unmuted and require real progress before pause/reset.
         // This test uses the existing 27-minute soundtrack.
         const primeDuration = audio.duration;
         const primeBaseline = audio.currentTime;
