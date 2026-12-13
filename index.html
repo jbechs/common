@@ -711,7 +711,7 @@
 
   <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
   <script> 
-    const AUDIO_URL = "https://eggtooth.xyz/commonseptember3.mp3";
+    const AUDIO_URL = "https://eggtooth.xyz/commonseptember2.mp3";
     const PRESHOW_AUDIO_URL = "https://eggtooth.xyz/preshow.mp3";
     const TIME_SERVER_URL = "https://sync1.jbechs.workers.dev/";
     // Ratings endpoint: deploy the companion Worker, then replace this URL with its workers.dev URL.
@@ -928,8 +928,54 @@
       networkWasOnlineAtCurtain = null;
     }
 
+
+    // V8 diagnostic copy: observational logging only. No media or clock writes.
+    const v8TraceLines = [];
+    const v8TraceStart = performance.now();
+    let v8TraceLastStatus = null;
+    let v8TraceBox = null;
+    function v8Trace(label, extra = ""){
+      try {
+        const anchor = scheduledAnchorMs;
+        const now = syncedNowMs();
+        const ranges = r => Array.from({length:r.length}, (_,i)=>
+          `${r.start(i).toFixed(2)}-${r.end(i).toFixed(2)}`).join(",") || "none";
+        const snap = a => `duration=${String(a.duration)} time=${a.currentTime.toFixed(3)} ready=${a.readyState} net=${a.networkState} paused=${a.paused} ended=${a.ended} muted=${a.muted} seeking=${a.seeking} rate=${a.playbackRate} err=${a.error?.code || "none"}`;
+        const entry = `${Math.round(performance.now()-v8TraceStart)}ms [${currentPreparationStage || "idle"}] ${label} ${extra}\n  main: ${snap(audio)} buffered=${ranges(audio.buffered)} seekable=${ranges(audio.seekable)}\n  pre: ${snap(preshowAudio)}\n  anchor=${anchor} now=${now} offset=${anchor == null ? "n/a" : ((now-anchor)/1000).toFixed(3)} frozen=${performanceClockFrozen} calibrated=${startupCalibrationMeasured}`;
+        v8TraceLines.push(entry);
+        if(v8TraceLines.length > 400) v8TraceLines.shift();
+      } catch(e) { v8TraceLines.push("Trace snapshot unavailable: "+e.message); }
+    }
+    function v8TraceInstall(){
+      const events = ["loadstart","loadedmetadata","durationchange","loadeddata","canplay","play","playing","pause","seeking","seeked","ended","waiting","stalled","emptied","abort","error"];
+      for(const [name, a] of [["main",audio],["preshow",preshowAudio]]){
+        for(const event of events) a.addEventListener(event,()=>v8Trace(name+" event "+event),true);
+      }
+      const open = document.createElement("button");
+      open.type="button"; open.textContent="V8 test log";
+      open.style.cssText="position:fixed;right:8px;top:8px;z-index:2147483646;font:12px system-ui;padding:7px 10px;min-width:0;background:#20364b;color:white;border:1px solid #8aa4b9;border-radius:6px";
+      const panel = document.createElement("div");
+      panel.hidden=true;
+      panel.style.cssText="position:fixed;inset:8px;z-index:2147483647;background:#091525;color:white;padding:12px;box-sizing:border-box;overflow:auto;text-align:left;font:14px system-ui";
+      const label = document.createElement("p"); label.textContent="September 20 V8 · diagnostic log";
+      const refresh = document.createElement("button"); refresh.textContent="Refresh log"; refresh.type="button";
+      const copy = document.createElement("button"); copy.textContent="Copy log"; copy.type="button";
+      const close = document.createElement("button"); close.textContent="Close"; close.type="button";
+      const note = document.createElement("p"); note.textContent="Local log only. No data is sent.";
+      v8TraceBox = document.createElement("textarea"); v8TraceBox.readOnly=true;
+      v8TraceBox.style.cssText="width:100%;height:68vh;box-sizing:border-box;background:#020911;color:#e5f0f9;font:11px monospace;white-space:pre;overflow:auto";
+      function render(){v8TraceBox.value=v8TraceLines.join("\n"); v8TraceBox.scrollTop=v8TraceBox.scrollHeight;}
+      open.onclick=()=>{v8Trace("log opened");render();panel.hidden=false;};
+      refresh.onclick=()=>{v8Trace("log refreshed");render();};
+      close.onclick=()=>{panel.hidden=true;};
+      copy.onclick=async()=>{render();try{await navigator.clipboard.writeText(v8TraceBox.value);note.textContent="Copied.";}catch(e){v8TraceBox.focus();v8TraceBox.select();note.textContent="Select and copy the text manually.";}};
+      panel.append(label,refresh,copy,close,note,v8TraceBox);
+      document.body.append(open,panel);
+      v8Trace("diagnostic installed",`main URL=${AUDIO_URL} | ${navigator.userAgent}`);
+    }
     function setStatus(msg){
       statusEl.textContent = msg;
+      if(msg !== v8TraceLastStatus){ v8TraceLastStatus = msg; v8Trace("status", String(msg)); }
     }
 
     function setCountdown(msg){
@@ -1119,6 +1165,7 @@
     }
 
     function showStartNow(mode = "begin"){
+      v8Trace("showStartNow", mode);
       startNowMode = mode;
       startNowButton.textContent = mode === "resume" ? "Resume" : "Begin";
       startNowButton.classList.remove("hidden");
@@ -1175,6 +1222,7 @@
       audio.src = AUDIO_URL;
       audio.preload = "auto";
       sourceAssigned = true;
+      v8Trace("main source assigned", AUDIO_URL);
     }
 
     function assignPreshowSourceIfNeeded(){
@@ -1561,15 +1609,18 @@
       try{
         assignSourceIfNeeded();
 
+        v8Trace("prime before muted play");
         audio.muted = true;
         await withTimeout(audio.play(), 12000, "Audio priming timeout");
 
+        v8Trace("prime play resolved");
         audio.pause();
         audio.currentTime = 0;
         audio.muted = false;
 
         await withTimeout(waitForSeek(), 5000, "Audio reset seek timeout");
 
+        v8Trace("prime complete");
         return true;
       }catch(err){
         audio.pause();
@@ -1617,6 +1668,7 @@
         assignSourceIfNeeded();
         await ensureMetadata();
 
+        v8Trace("calibration metadata ready");
         audio.pause();
         audio.muted = true;
         audio.volume = MAIN_VOLUME;
@@ -1633,6 +1685,7 @@
         // outputLatency remains diagnostic; it is not added or maxed into the
         // start bias because it may overlap the media-side calibration signal.
         for(let passIndex = 0; passIndex < 2; passIndex++){
+          v8Trace("calibration pass "+(passIndex+1)+" before seek");
           audio.pause();
           audio.currentTime = calibrationStartSec;
           await waitForSeek();
@@ -1641,6 +1694,7 @@
           await audio.play();
           const didPlay = await playingPromise;
 
+          v8Trace("calibration pass "+(passIndex+1)+" after play", "didPlay="+didPlay);
           if(!didPlay || audio.paused){
             throw new Error(`Calibration pass ${passIndex + 1} did not establish`);
           }
@@ -1663,6 +1717,7 @@
             lossSec: measuredLossSec
           });
 
+          v8Trace("calibration sample", `pass=${passIndex+1} elapsed=${mediaElapsedSec}`);
           audio.pause();
           // Briefly yield so the second pass is a distinct start, while keeping
           // the output route warm.
@@ -1686,9 +1741,11 @@
         await waitForSeek();
         audio.muted = false;
 
+        v8Trace("calibration completed");
         updateTimingProbe();
         return true;
       }catch(err){
+        v8Trace("calibration caught error", String(err));
         audio.pause();
         try{
           audio.currentTime = 0;
@@ -1714,6 +1771,7 @@
       assignPreshowSourceIfNeeded();
       preshowAudio.preload = "auto";
       preshowAudio.load();
+      v8Trace("download load calls complete");
     }
 
     async function startPreshowLoop(){
@@ -1733,6 +1791,7 @@
         }
 
         preshowPlaying = true;
+        v8Trace("preshow started");
         return true;
       }catch(err){
         preshowPlaying = false;
@@ -2345,6 +2404,7 @@
     }
 
     async function startPlaybackAtCurrentCorrectOffset(){
+      v8Trace("startPlayback entry");
       if(scheduledAnchorMs == null){
         throw new Error("No scheduled anchor");
       }
@@ -2361,7 +2421,9 @@
       let offsetSec = Math.max(0, (syncedNowMs() - scheduledAnchorMs) / 1000);
       timingOp.expectedAtCalculationSec = offsetSec;
 
+      v8Trace("exact start guard", `offsetSec=${offsetSec} duration=${String(audio.duration)}`);
       if(!isFinite(audio.duration) || offsetSec >= audio.duration){
+        v8Trace("start guard rejected", `offsetSec=${offsetSec} duration=${String(audio.duration)}`);
         stopPreshowImmediately();
         setStatus("Start time is beyond the end of the audio");
         return false;
@@ -2401,6 +2463,7 @@
       // refreshed after any slow async seek before play() is called.
       await seekToFreshStartupTarget(timingOp);
 
+      v8Trace("startup seek complete");
       showPlayer();
 
       if(preshowPlaying && !preshowAudio.paused){
@@ -2413,6 +2476,7 @@
 
       timingOp.playCalledAtMs = highResNowMs();
       await audio.play();
+      v8Trace("main performance play resolved");
       timingOp.playResolvedAtMs = highResNowMs();
 
       crossfadeFromPreshowToMain();
@@ -2500,6 +2564,7 @@
     }
 
     async function handlePrepare(isAutomaticRetry = false){
+      v8Trace("handlePrepare entry", `retry=${isAutomaticRetry} input=${startInput.value}`);
       // A fresh audience/user Begin starts a new preparation cycle.
       // An internal retry preserves the attempt count so we retry only once.
       if(!isAutomaticRetry){
@@ -2575,6 +2640,7 @@
 
         setPreparationStage("Downloading metadata…");
         await ensureMetadata();
+        v8Trace("prepare metadata ready");
         updateTransport();
 
         // This stays feature-detected. Unsupported/older browsers simply fall
@@ -2586,11 +2652,13 @@
         const outputProbePromise = gestureOutputProbePromise || prepareOutputLatencyProbe();
         await withTimeout(outputProbePromise, outputProbeTimeoutMs, "Output latency probe timeout");
 
+        v8Trace("output probe completed");
         setPreparationStage("Priming audio…");
         await primeAudioElement();
 
         setPreparationStage("Calibrating playback…");
         await withTimeout(calibrateStartupBias(), 20000, "Playback calibration timeout");
+        v8Trace("calibration returned");
         const preparationElapsedMs = Math.round(highResNowMs() - preparationAttemptStartedAtMs);
         lastPreparationOutcome = `success${preparationAttemptCount > 1 ? ` on retry ${preparationAttemptCount}` : ""} · gesture-bound output probe · ${preparationElapsedMs} ms`;
         updateTimingProbe();
@@ -2601,6 +2669,7 @@
 
         scheduledAnchorMs = startTimeMs;
 
+        v8Trace("scheduled start anchor set", `startTimeMs=${startTimeMs} offsetSec=${offsetSec}`);
         if(offsetSec < 0){
           await startPreshowLoop();
           beginCountdown(startTimeMs);
@@ -2614,6 +2683,7 @@
           setDebug(`${lastClockSyncDebug} · Start time is already in the past; Begin will jump to the correct offset.`);
         }
       }catch(err){
+        v8Trace("preparation caught error", String(err));
         const preparationElapsedMs = preparationAttemptStartedAtMs == null ? null : Math.round(highResNowMs() - preparationAttemptStartedAtMs);
         const failedStage = currentPreparationStage || "unknown stage";
         lastPreparationOutcome = `failed at ${failedStage}${preparationElapsedMs == null ? "" : ` after ${preparationElapsedMs} ms`} · attempt ${preparationAttemptCount}`;
@@ -3230,6 +3300,7 @@
         currentSec >= durationSec - END_SANITY_MARGIN_SEC;
       const acceptEnded = durationKnown && expectedNearEnd && playheadNearEnd;
 
+      v8Trace("ended guard", `accept=${acceptEnded} expected=${expectedSec} duration=${durationSec} current=${currentSec}`);
       if(!acceptEnded){
         const expectedText = Number.isFinite(expectedSec) ? expectedSec.toFixed(2) : "—";
         const currentText = Number.isFinite(currentSec) ? currentSec.toFixed(2) : "—";
@@ -3317,6 +3388,7 @@
 
 
 
+    v8TraceInstall();
     updateTransport();
     updateDriftStats();
     updateTimingProbe();
