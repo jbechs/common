@@ -971,7 +971,7 @@
       copy.onclick=async()=>{render();try{await navigator.clipboard.writeText(v8TraceBox.value);note.textContent="Copied.";}catch(e){v8TraceBox.focus();v8TraceBox.select();note.textContent="Select and copy the text manually.";}};
       panel.append(label,refresh,copy,close,note,v8TraceBox);
       document.body.append(open,panel);
-      v8Trace("diagnostic installed",`main URL=${AUDIO_URL} | ${navigator.userAgent}`);
+      v8Trace("diagnostic installed V8.3 (unmuted prime and calibration)",`main URL=${AUDIO_URL} | ${navigator.userAgent}`);
     }
     function setStatus(msg){
       statusEl.textContent = msg;
@@ -1609,7 +1609,7 @@
       try{
         assignSourceIfNeeded();
 
-        v8Trace("prime before unmuted play (V8.2)");
+        v8Trace("prime before unmuted play (V8.3)");
         audio.muted = false;
         await withTimeout(audio.play(), 12000, "Audio priming timeout");
 
@@ -1702,7 +1702,7 @@
 
         v8Trace("calibration metadata ready");
         audio.pause();
-        audio.muted = true;
+        audio.muted = false; // V8.3: keep both calibration passes audible.
         audio.volume = MAIN_VOLUME;
 
         const calibrationStartSec =
