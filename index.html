@@ -957,7 +957,7 @@
       const panel = document.createElement("div");
       panel.hidden=true;
       panel.style.cssText="position:fixed;inset:8px;z-index:2147483647;background:#091525;color:white;padding:12px;box-sizing:border-box;overflow:auto;text-align:left;font:14px system-ui";
-      const label = document.createElement("p"); label.textContent="September 20 V8 · diagnostic log";
+      const label = document.createElement("p"); label.textContent="September 20 V8 · 0.5s prime test";
       const refresh = document.createElement("button"); refresh.textContent="Refresh log"; refresh.type="button";
       const copy = document.createElement("button"); copy.textContent="Copy log"; copy.type="button";
       const close = document.createElement("button"); close.textContent="Close"; close.type="button";
@@ -1614,11 +1614,43 @@
         await withTimeout(audio.play(), 12000, "Audio priming timeout");
 
         v8Trace("prime play resolved");
+
+        // V8.1 test: a resolved play() is not proof that media has advanced.
+        // Keep the prime muted and require real progress before pause/reset.
+        // This test uses the existing 27-minute soundtrack.
+        const primeDuration = audio.duration;
+        const primeBaseline = audio.currentTime;
+        const primeDeadline = performance.now() + 8000;
+        function assertPrimeDuration(){
+          if(audio.error || audio.readyState < 1 ||
+             !Number.isFinite(audio.duration) || audio.duration < 1200 ||
+             audio.duration > 3600 ||
+             Math.abs(audio.duration - primeDuration) > 1){
+            throw new Error(`Invalid soundtrack duration during prime: ${audio.duration}s`);
+          }
+        }
+        assertPrimeDuration();
+        v8Trace("prime waiting for 0.5s real progress");
+        while(true){
+          assertPrimeDuration();
+          if(audio.paused || audio.ended){
+            throw new Error("Audio stopped before prime progress threshold");
+          }
+          if(!audio.seeking && audio.currentTime - primeBaseline >= 0.5) break;
+          if(performance.now() >= primeDeadline){
+            throw new Error("Audio priming made less than 0.5s progress");
+          }
+          await new Promise(resolve=>setTimeout(resolve, 25));
+        }
+        v8Trace("prime progress confirmed", `advanced=${(audio.currentTime-primeBaseline).toFixed(3)}s`);
         audio.pause();
+        v8Trace("prime paused after progress");
         audio.currentTime = 0;
         audio.muted = false;
 
         await withTimeout(waitForSeek(), 5000, "Audio reset seek timeout");
+        assertPrimeDuration();
+        if(audio.ended) throw new Error("Audio ended during prime reset");
 
         v8Trace("prime complete");
         return true;
