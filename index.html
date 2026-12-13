@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>common — V9.2 media preparation test</title>
+  <title>common · V9 baseline test</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -582,7 +582,7 @@
     <div id="intercomLive" class="intercomLive" aria-live="polite">● LIVE</div>
 <div class="header">
       <h1>common</h1>
-      <div class="subtitle">v9</div>
+      <div class="subtitle">v9 · baseline test 12/13</div>
     </div>
 
     <label for="startTime">Start Time</label>
@@ -606,11 +606,11 @@
       <div id="intercomTimingDiagnostics" class="timingProbe">Intercom timing — waiting for live audio</div>
       <div id="intercomSessionDiagnostics" class="timingProbe">Session: —</div>
       <div id="v9ParticipantDiagnostics" class="timingProbe">Participant Number: —</div>
-      <div id="v9OverlayDiagnostics" class="timingProbe">Overlay: waiting for manifest</div>
+      <div id="v9OverlayDiagnostics" class="timingProbe">Overlay: disabled (baseline test)</div>
     </div>
 
 
-    <audio id="audio" crossorigin="anonymous" preload="auto" playsinline class="hidden"></audio>
+    <audio id="audio" preload="auto" playsinline class="hidden"></audio>
     <audio id="intercomAudio" autoplay playsinline class="hidden"></audio>
     <audio id="preshowAudio" preload="auto" playsinline loop class="hidden"></audio>
   </main>
@@ -718,10 +718,6 @@
   <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
   <script> 
     const AUDIO_URL = "https://eggtooth.xyz/commonseptember2.mp3";
-    // V9.2 test: broad sanity bounds for this approximately 30-minute program.
-    // Update these bounds if a substantially shorter/longer program is substituted.
-    const MAIN_DURATION_MIN_SEC = 20 * 60;
-    const MAIN_DURATION_MAX_SEC = 60 * 60;
     const PRESHOW_AUDIO_URL = "https://eggtooth.xyz/preshow.mp3";
     const TIME_SERVER_URL = "https://sync1.jbechs.workers.dev/";
     // Ratings endpoint: deploy the companion Worker, then replace this URL with its workers.dev URL.
@@ -762,16 +758,10 @@
 
     let scheduledAnchorMs = null;
     let sourceAssigned = false;
-    let mainSourceRefreshPending = false;
-    let mainSourceRefreshCount = 0;
     let preshowSourceAssigned = false;
     let preshowPlaying = false;
     let waitingForManualStart = false;
     let startAttempted = false;
-    // Preparation uses muted probe playback, not actual performance playback.
-    let preparationInFlight = false;
-    let programStartInFlight = false;
-    let programPlaybackStarted = false;
     let lastDriftSec = 0;
     let lastHardSeekAtMs = 0;
     let initialDriftSec = null;
@@ -1140,13 +1130,10 @@
       startNowMode = mode;
       startNowButton.textContent = mode === "resume" ? "Resume" : "Begin";
       startNowButton.classList.remove("hidden");
-      // Only one Begin is visible. Preserve the existing Resume presentation.
-      playButton.classList.toggle("hidden", mode === "begin");
     }
 
     function hideStartNow(){
       startNowButton.classList.add("hidden");
-      playButton.classList.remove("hidden");
       if(startNowMode !== "resume") startNowButton.textContent = "Begin";
     }
 
@@ -1435,74 +1422,39 @@
       });
     }
 
-    function isPlausibleMainDuration(durationSec){
-      return Number.isFinite(durationSec) &&
-        durationSec >= MAIN_DURATION_MIN_SEC && durationSec <= MAIN_DURATION_MAX_SEC;
-    }
-
-    function hasValidMainMetadata(){
-      return !audio.error && audio.readyState >= 1 &&
-        isPlausibleMainDuration(audio.duration);
-    }
-
-    function hasSettledImplausibleMainDuration(){
-      // Allow provisional metadata while the resource is loading. An ended
-      // element or an idle, fully ready element with an implausible duration
-      // is not a usable soundtrack, even if the browser reports no error.
-      return audio.readyState >= 1 && Number.isFinite(audio.duration) &&
-        !isPlausibleMainDuration(audio.duration) &&
-        (audio.ended || (audio.readyState >= 4 && audio.networkState === 1));
-    }
-
-    function mainSourceRequestLabel(){
-      return mainSourceRefreshCount ? `fresh URL #${mainSourceRefreshCount}` : "original URL";
-    }
-
-    function mainMediaState(){
-      return `duration ${String(audio.duration)}s · readyState ${audio.readyState} · networkState ${audio.networkState} · ended ${audio.ended} · error ${audio.error?.code || "none"}`;
-    }
-
     async function ensureMetadata(timeoutMs = 30000){
       assignSourceIfNeeded();
-      if(hasValidMainMetadata()) return true;
-      if(audio.error) throw new Error(`Audio load error · ${mainMediaState()}`);
-      if(hasSettledImplausibleMainDuration()){
-        throw new Error(`Implausible soundtrack duration · ${mainMediaState()}`);
+
+      if(audio.readyState >= 1 && isFinite(audio.duration) && audio.duration > 0){
+        return true;
       }
 
       return new Promise((resolve, reject)=>{
-        const events = ["loadedmetadata", "durationchange", "loadeddata", "canplay", "canplaythrough", "progress", "suspend", "stalled", "ended"];
         const timeout = setTimeout(()=>{
           cleanup();
-          reject(new Error(`Metadata timeout · ${mainMediaState()}`));
+          reject(new Error("Metadata timeout"));
         }, timeoutMs);
 
         function onLoaded(){
-          if(hasSettledImplausibleMainDuration()){
-            cleanup();
-            reject(new Error(`Implausible soundtrack duration · ${mainMediaState()}`));
-            return;
-          }
-          if(!hasValidMainMetadata()) return;
           cleanup();
           resolve(true);
         }
 
         function onError(){
           cleanup();
-          reject(new Error(`Audio load error · ${mainMediaState()}`));
+          reject(new Error("Audio load error"));
         }
 
         function cleanup(){
           clearTimeout(timeout);
-          for(const event of events) audio.removeEventListener(event, onLoaded);
+          audio.removeEventListener("loadedmetadata", onLoaded);
           audio.removeEventListener("error", onError);
         }
 
-        for(const event of events) audio.addEventListener(event, onLoaded);
+        audio.addEventListener("loadedmetadata", onLoaded);
         audio.addEventListener("error", onError);
-        // startDownload still owns the explicit load request.
-        if(audio.error) onError(); else onLoaded();
+        // Do not call load() again here. startDownload() owns the one explicit
+        // main-track load request; restarting it can disturb slow iOS media loads.
       });
     }
 
@@ -1619,9 +1571,6 @@
 
         audio.muted = true;
         await withTimeout(audio.play(), 12000, "Audio priming timeout");
-        if(!hasValidMainMetadata() || audio.ended || audio.paused){
-          throw new Error(`Audio priming failed · ${mainMediaState()}`);
-        }
 
         audio.pause();
         audio.currentTime = 0;
@@ -1674,7 +1623,7 @@
 
       try{
         assignSourceIfNeeded();
-        await ensureMetadata(5000);
+        await ensureMetadata();
 
         audio.pause();
         audio.muted = true;
@@ -1694,14 +1643,14 @@
         for(let passIndex = 0; passIndex < 2; passIndex++){
           audio.pause();
           audio.currentTime = calibrationStartSec;
-          await withTimeout(waitForSeek(), 3000, "Calibration seek timeout");
+          await waitForSeek();
 
           const playingPromise = waitForPlayingEvent();
-          await withTimeout(audio.play(), 4000, "Calibration play timeout");
+          await audio.play();
           const didPlay = await playingPromise;
 
-          if(!didPlay || audio.paused || audio.ended || !hasValidMainMetadata()){
-            throw new Error(`Calibration pass ${passIndex + 1} did not establish · ${mainMediaState()}`);
+          if(!didPlay || audio.paused){
+            throw new Error(`Calibration pass ${passIndex + 1} did not establish`);
           }
 
           const realStartMs = highResNowMs();
@@ -1714,9 +1663,6 @@
 
           const realElapsedSec = Math.max(0, (realEndMs - realStartMs) / 1000);
           const mediaElapsedSec = Math.max(0, mediaEndSec - mediaStartSec);
-          if(!hasValidMainMetadata() || audio.ended || audio.paused || mediaElapsedSec <= 0){
-            throw new Error(`Calibration pass ${passIndex + 1} made no valid progress · ${mainMediaState()}`);
-          }
           const measuredLossSec = Math.max(0, realElapsedSec - mediaElapsedSec);
 
           startupCalibrationPasses.push({
@@ -1745,7 +1691,7 @@
 
         audio.pause();
         audio.currentTime = 0;
-        await withTimeout(waitForSeek(), 3000, "Calibration seek timeout");
+        await waitForSeek();
         audio.muted = false;
 
         updateTimingProbe();
@@ -1753,8 +1699,8 @@
       }catch(err){
         audio.pause();
         try{
-          if(hasValidMainMetadata()) audio.currentTime = 0;
-          await withTimeout(waitForSeek(), 3000, "Calibration seek timeout");
+          audio.currentTime = 0;
+          await waitForSeek();
         }catch(resetErr){
           // Best-effort reset only.
         }
@@ -1764,25 +1710,12 @@
         startupPipelineLossSec = 0;
         startupCalibrationPasses = [];
         updateTimingProbe();
-        throw err;
+        return false;
       }
     }
 
     function startDownload(){
-      // Consume the pending refresh ONLY during preparation, never during
-      // established performance playback or network-change recovery.
-      if(mainSourceRefreshPending){
-        mainSourceRefreshPending = false;
-        mainSourceRefreshCount += 1;
-        const freshUrl = new URL(AUDIO_URL);
-        freshUrl.searchParams.set("common_retry", `${Date.now()}-${mainSourceRefreshCount}`);
-        audio.pause();
-        audio.src = freshUrl.href;
-        sourceAssigned = true;
-      }else{
-        assignSourceIfNeeded();
-      }
-      window.commonV9Diag?.event(`Preparation: requesting soundtrack · ${mainSourceRequestLabel()} · ${audio.src}`);
+      assignSourceIfNeeded();
       audio.preload = "auto";
       audio.load();
 
@@ -1900,8 +1833,7 @@
 
     function getNetworkResilienceText(){
       const coverage = getBufferedCoverage();
-      const bufferText = !hasValidMainMetadata() ? "Main audio duration not validated" :
-        coverage.full ? "Main audio fully buffered" : `Main audio buffer ${Math.round(coverage.percent)}%`;
+      const bufferText = coverage.full ? "Main audio fully buffered" : `Main audio buffer ${Math.round(coverage.percent)}%`;
       const lockText = performanceClockFrozen ? "Clock frozen" : "Clock live";
       return `${lockText} · ${bufferText}`;
     }
@@ -2217,7 +2149,7 @@
 
 
     function performanceShouldBePlaying(){
-      if(!programPlaybackStarted || !performanceClockFrozen || scheduledAnchorMs == null || audio.ended) return false;
+      if(!performanceClockFrozen || scheduledAnchorMs == null || audio.ended) return false;
       if(!isFinite(audio.duration) || audio.duration <= 0) return false;
 
       const expected = getExpectedTrackTimeSec();
@@ -2424,17 +2356,6 @@
     }
 
     async function startPlaybackAtCurrentCorrectOffset(){
-      if(programStartInFlight) return false;
-      programStartInFlight = true;
-      try{
-        return await performStartupAtCurrentCorrectOffset();
-      }finally{
-        programStartInFlight = false;
-        if(!programPlaybackStarted) pendingTimingOperation = null;
-      }
-    }
-
-    async function performStartupAtCurrentCorrectOffset(){
       if(scheduledAnchorMs == null){
         throw new Error("No scheduled anchor");
       }
@@ -2451,12 +2372,7 @@
       let offsetSec = Math.max(0, (syncedNowMs() - scheduledAnchorMs) / 1000);
       timingOp.expectedAtCalculationSec = offsetSec;
 
-      if(!hasValidMainMetadata()){
-        setStatus("Audio not ready — tap Begin to retry");
-        setDebug(mainMediaState());
-        return false;
-      }
-      if(offsetSec >= audio.duration){
+      if(!isFinite(audio.duration) || offsetSec >= audio.duration){
         stopPreshowImmediately();
         setStatus("Start time is beyond the end of the audio");
         return false;
@@ -2506,16 +2422,9 @@
 
       audio.muted = false;
 
-      if(!hasValidMainMetadata()){
-        throw new Error(`Audio metadata lost during startup · ${mainMediaState()}`);
-      }
       timingOp.playCalledAtMs = highResNowMs();
       await audio.play();
       timingOp.playResolvedAtMs = highResNowMs();
-      if(!hasValidMainMetadata() || audio.ended || audio.paused){
-        throw new Error(`Playback did not establish · ${mainMediaState()}`);
-      }
-      programPlaybackStarted = true;
 
       crossfadeFromPreshowToMain();
 
@@ -2548,16 +2457,13 @@
           startAttempted = false;
           waitingForManualStart = true;
           showStartNow();
-          // Keep the actual buffering/metadata/end reason from startup.
-          if(hasValidMainMetadata() && !statusEl.textContent.includes("beyond the end")){
-            setStatus(`${statusEl.textContent} Tap Begin`);
-          }
+          setStatus("Ready — tap Begin");
         }
       }catch(err){
         startAttempted = false;
         waitingForManualStart = true;
         showStartNow();
-        setStatus(hasValidMainMetadata() ? "Tap Begin" : "Audio not ready — tap Begin to retry");
+        setStatus("Tap Begin");
         setDebug(`Automatic start was blocked: ${err.message}`);
       }
     }
@@ -2605,15 +2511,10 @@
     }
 
     async function handlePrepare(isAutomaticRetry = false){
-      if(!isAutomaticRetry && (preparationInFlight || programStartInFlight)) return;
       // A fresh audience/user Begin starts a new preparation cycle.
       // An internal retry preserves the attempt count so we retry only once.
       if(!isAutomaticRetry){
         preparationAttemptCount = 0;
-        // Also recover if metadata collapsed between preparation and curtain.
-        if(sourceAssigned && audio.readyState >= 1 && !isPlausibleMainDuration(audio.duration)){
-          mainSourceRefreshPending = true;
-        }
       }
 
       let delegatedRetry = false;
@@ -2626,8 +2527,6 @@
       clearCrossfade();
       resetPlaybackRate();
       unfreezePerformanceClock();
-      scheduledAnchorMs = null;
-      programPlaybackStarted = false;
 
       stopPreshowImmediately();
       startNowMode = "begin";
@@ -2675,9 +2574,7 @@
         }
       }
 
-      preparationInFlight = true;
       playButton.disabled = true;
-      playButton.style.opacity = "1";
       playButton.textContent = "Preparing…";
 
       try{
@@ -2704,14 +2601,9 @@
         await primeAudioElement();
 
         setPreparationStage("Calibrating playback…");
-        // Each calibration media operation is bounded internally, so no
-        // abandoned calibration coroutine can race the existing single retry.
-        const calibrated = await calibrateStartupBias();
-        if(!calibrated || !hasValidMainMetadata() || audio.ended){
-          throw new Error(`Playback calibration failed · ${mainMediaState()}`);
-        }
+        await withTimeout(calibrateStartupBias(), 20000, "Playback calibration timeout");
         const preparationElapsedMs = Math.round(highResNowMs() - preparationAttemptStartedAtMs);
-        lastPreparationOutcome = `success${preparationAttemptCount > 1 ? ` on retry ${preparationAttemptCount}` : ""} · gesture-bound output probe · ${preparationElapsedMs} ms · ${mainSourceRequestLabel()} · duration ${audio.duration.toFixed(2)}s`;
+        lastPreparationOutcome = `success${preparationAttemptCount > 1 ? ` on retry ${preparationAttemptCount}` : ""} · gesture-bound output probe · ${preparationElapsedMs} ms`;
         updateTimingProbe();
         clearPreparationStatusTimer();
 
@@ -2735,14 +2627,7 @@
       }catch(err){
         const preparationElapsedMs = preparationAttemptStartedAtMs == null ? null : Math.round(highResNowMs() - preparationAttemptStartedAtMs);
         const failedStage = currentPreparationStage || "unknown stage";
-        lastPreparationOutcome = `failed at ${failedStage}${preparationElapsedMs == null ? "" : ` after ${preparationElapsedMs} ms`} · attempt ${preparationAttemptCount} · ${mainSourceRequestLabel()}`;
-        // Only media-related preparation failures request a different URL.
-        // Keep the existing one automatic retry, and retain the flag for a
-        // later explicit Begin if that retry also fails.
-        if(["Downloading metadata", "Priming audio", "Calibrating playback"].includes(failedStage)){
-          mainSourceRefreshPending = true;
-          window.commonV9Diag?.event(`Preparation: ${failedStage} failed · ${err.message} · next preparation will request fresh URL`);
-        }
+        lastPreparationOutcome = `failed at ${failedStage}${preparationElapsedMs == null ? "" : ` after ${preparationElapsedMs} ms`} · attempt ${preparationAttemptCount}`;
         updateTimingProbe();
         clearPreparationStatusTimer();
         stopPreshowImmediately();
@@ -2763,27 +2648,19 @@
         setDebug(`Preparation failed at ${failedStage}: ${err.message}`);
       }finally{
         clearPreparationStatusTimer();
-        if(!delegatedRetry){
-          preparationInFlight = false;
-          if(!startAttempted) unlockBeginButton();
+        if(!delegatedRetry && !startAttempted){
+          playButton.disabled = false;
+          playButton.textContent = "Begin";
         }
       }
     }
 
     async function handleManualStart(){
-      if(preparationInFlight || programStartInFlight) return;
       if(scheduledAnchorMs == null){
         setStatus("Tap Begin first");
         return;
       }
 
-      if(syncedNowMs() < scheduledAnchorMs) return;
-      // Only before the first real start: a fresh gesture may retry the existing
-      // preparation path if the browser lost the media. Never reset a live show.
-      if(!programPlaybackStarted && !hasValidMainMetadata()){
-        await handlePrepare(false);
-        return;
-      }
       startNowButton.disabled = true;
 
       try{
@@ -3284,7 +3161,7 @@
     audio.addEventListener("progress", ()=>{
       updateTransport();
 
-      if(waitingForManualStart && scheduledAnchorMs != null && hasValidMainMetadata()){
+      if(waitingForManualStart && scheduledAnchorMs != null){
         const offsetSec = Math.max(0, (syncedNowMs() - scheduledAnchorMs) / 1000);
         const bufferedEnd = getBufferedEndFor(offsetSec);
         const bufferedAhead = Math.max(0, bufferedEnd - offsetSec);
@@ -3305,7 +3182,7 @@
     audio.addEventListener("canplay", ()=>{
       updateTransport();
 
-      if(waitingForManualStart && scheduledAnchorMs != null && hasValidMainMetadata()){
+      if(waitingForManualStart && scheduledAnchorMs != null){
         setStatus("Ready — tap Begin");
       }
     });
@@ -3324,10 +3201,6 @@
     });
 
     audio.addEventListener("playing", ()=>{
-      if(!programPlaybackStarted && !programStartInFlight){
-        updateTransport();
-        return; // Muted priming/calibration is not the curtain.
-      }
       if(pendingTimingOperation){
         const op = pendingTimingOperation;
         op.playingEventAtMs = highResNowMs();
@@ -3356,19 +3229,12 @@
     // when both the scheduled timeline and the media playhead are genuinely near
     // the end of the loaded program. Otherwise we treat it as spurious and recover.
     audio.addEventListener("ended", async ()=>{
-      if(!programPlaybackStarted){
-        // Priming/calibration and in-flight first startup own their own failure path.
-        // Do not trigger recovery or post-show before actual program playback.
-        window.commonV9Diag?.event(`Startup: ignored ended before established playback · ${mainMediaState()}`);
-        updateTransport();
-        return;
-      }
       const expectedSec = getExpectedTrackTimeSec();
       const durationSec = Number(audio.duration);
       const currentSec = Number(audio.currentTime);
       const END_SANITY_MARGIN_SEC = 3;
 
-      const durationKnown = isPlausibleMainDuration(durationSec);
+      const durationKnown = Number.isFinite(durationSec) && durationSec > 0;
       const expectedNearEnd = durationKnown && Number.isFinite(expectedSec) &&
         expectedSec >= durationSec - END_SANITY_MARGIN_SEC;
       const playheadNearEnd = durationKnown && Number.isFinite(currentSec) &&
@@ -3376,10 +3242,6 @@
       const acceptEnded = durationKnown && expectedNearEnd && playheadNearEnd;
 
       if(!acceptEnded){
-        if(programStartInFlight){
-          window.commonV9Diag?.event(`Startup: premature ended while recovery already in flight · ${mainMediaState()}`);
-          return;
-        }
         const expectedText = Number.isFinite(expectedSec) ? expectedSec.toFixed(2) : "—";
         const currentText = Number.isFinite(currentSec) ? currentSec.toFixed(2) : "—";
         const durationText = durationKnown ? durationSec.toFixed(2) : "—";
@@ -3422,17 +3284,11 @@
       showPlayer();
       updateTransport();
 
-      programPlaybackStarted = false;
       // Curtain-to-epilogue transition: 5 s fade to black, 1 s black, 3 s reveal.
       beginPostShowSequence();
     });
 
     audio.addEventListener("error", ()=>{
-      if(!programPlaybackStarted){
-        window.commonV9Diag?.event(`Startup: media error · ${mainMediaState()}`);
-        updateTransport();
-        return; // Preparation/start owns the retry and button state.
-      }
       stopPreshowImmediately();
       setStatus("Audio failed to load");
       setDebug("Check custom domain, public bucket, CORS, and direct MP3 URL.");
@@ -3527,48 +3383,16 @@
   void register(); // A selected session counts as registered even before Begin.
 })();
 </script>
-<!-- V9 Overlay Engine: passive until an assigned manifest event has real audio. -->
-<script>
+<!-- V9 Overlay Engine: DISABLED for 2026-12-13 baseline test. Retained as inert source. -->
+<script type="text/plain" id="disabledV9OverlayEngine">
 (() => {
   'use strict';
-  // TEST BUILD ONLY: self-contained cue manifest. Restore hosted manifest in baseline.
-  const TEST_MANIFEST = Object.freeze({version:9, events:[{id:'overlay1-p2-30s', participants:[2], atSec:30, url:'https://eggtooth.xyz/overlay1.mp3'}]});
+  // Change this URL to the hosted JSON after uploading it; missing manifest = silence.
+  const MANIFEST_URL = 'https://eggtooth.xyz/common-v9-manifest.json';
   const overlay = new Audio();
   overlay.preload = 'auto';
   overlay.playsInline = true;
   overlay.volume = 1;
-  // Preload the test cue on this SAME audio element; do not replace it at cue time.
-  const TEST_AUDIO_URL = 'https://eggtooth.xyz/overlay1.mp3';
-  overlay.src = TEST_AUDIO_URL;
-  overlay.load();
-  let unlockStatus = 'not attempted';
-  let unlockBusy = false;
-  // Runs synchronously within the Begin/Start Now tap, before async preparation.
-  function unlockOverlayOnGesture(){
-    if (unlockBusy || unlockStatus === 'ready') return;
-    unlockBusy = true;
-    // Silence the brief priming playback without setting muted (which would only
-    // establish permission for muted autoplay). Do not duck the backbone here.
-    overlay.volume = 0;
-    let attempt;
-    try { attempt = overlay.play(); }
-    catch(err) { unlockStatus = 'failed: ' + (err?.name || String(err)); unlockBusy = false; overlay.volume = 1; window.commonV9Diag?.event('Overlay unlock '+unlockStatus); return; }
-    Promise.resolve(attempt).then(()=>{
-      // Keep this very short. The same <audio> and source are retained for the cue.
-      if(!current) { overlay.pause(); try { overlay.currentTime = 0; } catch(_) {} }
-      unlockStatus = 'ready';
-      window.commonV9Diag?.event('Overlay unlock ready');
-    }).catch(err=>{
-      unlockStatus = 'failed: ' + (err?.name || String(err));
-      window.commonV9Diag?.event('Overlay unlock '+unlockStatus);
-    }).finally(()=>{
-      unlockBusy = false;
-      overlay.volume = 1;
-      if(!current) say('unlock '+unlockStatus+' · '+(events.length ? events.length+' cue(s) ready' : 'awaiting participant assignment'));
-    });
-  }
-  document.getElementById('playButton')?.addEventListener('click', unlockOverlayOnGesture, {capture:true});
-  document.getElementById('startNowButton')?.addEventListener('click', unlockOverlayOnGesture, {capture:true});
   // Broadcasts take priority over overlays; playback timing is never modified.
   window.commonV9SetOverlayIntercomDuck = active => {
     overlay.volume = active ? 0.10 : 1;
@@ -3587,8 +3411,7 @@
   }
   function stop(){
     current = null;
-    overlay.pause();
-    try { overlay.currentTime=0; } catch(_) {} // retain primed source and playback authorization
+    overlay.pause(); overlay.removeAttribute('src'); overlay.load();
     duck(false);
   }
   async function loadManifest(id, participantNumber){
@@ -3596,8 +3419,9 @@
     stop(); events = [];
     say('loading configuration…');
     try {
-      // Deterministic, local test configuration; no additional server file required.
-      const manifest = TEST_MANIFEST;
+      const response = await fetch(MANIFEST_URL, {cache:'no-store'});
+      if(!response.ok) throw Error('HTTP ' + response.status);
+      const manifest = await response.json();
       if(manifest.version !== 9 || !Array.isArray(manifest.events)) throw Error('invalid V9 manifest');
       const filtered=[];
       for(const event of manifest.events){
@@ -3630,11 +3454,8 @@
     checkBusy=true;
     const token=generation;
     try {
-      if (overlay.src !== due.url) {
-        // Should never happen for this single-cue test; preserve ability to diagnose.
-        overlay.src = due.url;
-        overlay.load();
-      }
+      overlay.src = due.url;
+      overlay.load();
       // A short cue with a startup delay should not fire far off the canonical clock.
       await new Promise((resolve,reject)=>{
         if(overlay.readyState>=2) return resolve();
@@ -3648,13 +3469,13 @@
       const target=Math.max(0,now-due.atSec);
       if(Number.isFinite(overlay.duration) && target >= overlay.duration) throw Error('cue already elapsed');
       overlay.currentTime=target;
-      // Arm the 2% backbone duck only after overlay playback actually starts.
+      // Arm the duck only after playback actually starts.
       await overlay.play();
       if(token!==generation) {overlay.pause(); return;}
       current=due;
       duck(true);
       say('playing ' + due.id + ' at ' + toClock(due.atSec));
-    } catch(err) { say('failed '+due.id + ': ' + (err?.name || 'Error') + ' ' + err.message + ' (unlock '+unlockStatus+')'); duck(false); }
+    } catch(err) { say(due.id + ': ' + err.message); duck(false); }
     finally {checkBusy=false;}
   }
   overlay.addEventListener('ended',()=>{const id=current?.id; stop();say(id ? 'completed '+id : 'idle');});
@@ -3667,99 +3488,28 @@
 <script>
 (()=>{
  const backbone=document.getElementById('audio');
- // Diagnostic build: default to native media playback; ?audio=web restores the V9 graph.
- const useWebAudio = new URLSearchParams(location.search).get('audio') === 'web';
- const mode = useWebAudio ? 'WEB' : 'NATIVE';
- document.querySelector('.subtitle').textContent = 'v9.2 · '+mode+' media test';
- let overlay=false, broadcast=false;
- let ctx=null, source=null, gain=null, initialized=false, initError=null;
- const diag=(key,value)=>window.commonV9Diag?.set(key,value);
- const report=message=>window.commonV9Diag?.event('Web Audio duck: '+message);
- function describe(){
-   diag('ducking',useWebAudio ? (overlay?'2% requested':broadcast?'10% requested':'100% requested') : '100% (test bypass)');
-   diag('reason',broadcast?'Audience Broadcast':overlay?'Individual Overlay':'None');
-   diag('webAudio',!useWebAudio ? 'NATIVE · backbone graph bypassed' :
-     ctx ? ('context '+ctx.state+' · gain '+(gain ? gain.gain.value.toFixed(3) : 'not ready')) :
-     (initError ? 'ERROR '+initError : 'not initialized'));
- }
- function ensureGraph(){
-   if(initialized)return;
-   const AudioContextClass=window.AudioContext||window.webkitAudioContext;
-   if(!AudioContextClass)throw Error('Web Audio unavailable');
-   // createMediaElementSource may be called ONCE per media element.
-   // Retain the original audio element as the sole clock, seek and playback engine.
-   ctx=new AudioContextClass();
-   ctx.addEventListener('statechange',()=>snapshot('context statechange'));
-   source=ctx.createMediaElementSource(backbone);
-   gain=ctx.createGain();
-   gain.gain.value=1;
-   source.connect(gain);
-   gain.connect(ctx.destination);
-   initialized=true;
-   report('graph created');
- }
- function activate(){
-   if(!useWebAudio){snapshot('Begin: native bypass');describe();return;}
-   try{
-     ensureGraph();
-     // Invoke resume synchronously inside the trusted Begin click handler.
-     const promise=ctx.resume();
-     Promise.resolve(promise).then(()=>{report('context '+ctx.state);describe();})
-       .catch(err=>{initError='resume '+(err?.message||String(err));report(initError);describe();});
-   }catch(err){initError=err?.message||String(err);report(initError);describe();}
- }
- for(const id of ['playButton','startNowButton']){
-   document.getElementById(id)?.addEventListener('click',activate,{capture:true});
- }
+ let overlay=false,broadcast=false,fade=null,baseline=1,ducked=false;
  function apply(){
-   if(!useWebAudio){
-     window.commonV9SetOverlayIntercomDuck?.(broadcast);
-     report('native test: backbone duck bypassed');
-     describe();
-     return;
-   }
-   if(!gain||!ctx){report('gain not ready for duck request');describe();return;}
-   const needed=overlay||broadcast;
-   // Individual overlays duck to 2%; the audience intercom alone retains 10%.
-   // With both active, keep the quieter (2%) backbone until the overlay ends.
-   const target=overlay?0.02:(broadcast?0.10:1);
-   const startAt=ctx.currentTime;
-   const duration=needed?.2:.5;
-   const param=gain.gain;
-   // Preserve the instantaneous value when a new request interrupts a fade.
-   if(typeof param.cancelAndHoldAtTime==='function')param.cancelAndHoldAtTime(startAt);
-   else {const current=param.value;param.cancelScheduledValues(startAt);param.setValueAtTime(current,startAt);}
-   param.linearRampToValueAtTime(target,startAt+duration);
-   window.commonV9SetOverlayIntercomDuck?.(broadcast);
-   report((needed?'duck':'restore')+' requested; target '+target.toFixed(2)+' in '+Math.round(duration*1000)+' ms');
-   describe();
+  if(!backbone)return;
+  const needed=overlay||broadcast;
+  if(needed&&!ducked){baseline=backbone.volume;ducked=true;}
+  const target=needed?baseline*(broadcast?0.10:0.25):baseline;
+  const start=backbone.volume, begin=performance.now();
+  const duration=needed?200:500;
+  if(fade!==null)cancelAnimationFrame(fade);
+  function step(now){
+   const t=Math.min(1,(now-begin)/duration);
+   backbone.volume=start+(target-start)*t;
+   if(t<1)fade=requestAnimationFrame(step);
+   else {fade=null;if(!needed)ducked=false;}
+  }
+  fade=requestAnimationFrame(step);
+  window.commonV9SetOverlayIntercomDuck?.(broadcast);
+  window.commonV9Diag?.set('ducking',broadcast?'10%':overlay?'25%':'100%');
+  window.commonV9Diag?.set('reason',broadcast?'Audience Broadcast':overlay?'Individual Overlay':'None');
  }
  window.commonV9RequestOverlayDuck=flag=>{if(overlay===!!flag)return;overlay=!!flag;apply();};
  window.commonV9RequestBroadcastDuck=flag=>{if(broadcast===!!flag)return;broadcast=!!flag;apply();};
- function snapshot(reason){
-   report(mode+' '+reason+' · '+document.visibilityState+
-     ' · media '+(backbone.paused?'paused':'playing')+
-     ' @ '+backbone.currentTime.toFixed(2)+'s · duration '+String(backbone.duration)+
-     's · ready '+backbone.readyState+' · network '+backbone.networkState+
-     ' · ended '+backbone.ended+' · error '+(backbone.error?.code||'none')+
-     ' · context '+(ctx?.state || 'none'));
-   describe();
- }
- document.addEventListener('visibilitychange',()=>{
-   snapshot('visibility');
-   if(!document.hidden && ctx && ctx.state!=='running'){
-     ctx.resume().then(()=>{report('context resumed on visibility');describe();})
-       .catch(err=>{report('resume failed '+err.message);describe();});
-   }
- });
- for(const event of ['loadedmetadata','durationchange','playing','pause','waiting','stalled','error','ended']){
-   backbone.addEventListener(event,()=>snapshot('media '+event));
- }
- for(const event of ['pagehide','pageshow']){
-   window.addEventListener(event,()=>snapshot(event));
- }
- setInterval(()=>{if(ctx)describe();},1000);
- describe();
 })();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
@@ -3845,12 +3595,12 @@
  const events=document.getElementById('v9AudioEvents');
  const panel=document.getElementById('diagnosticsPanel');
  const history=[];
- const fields={connection:'Not connected',room:'—',audience:'Idle',managers:'Idle',broadcaster:'—',ducking:'100%',reason:'None',last:'—',error:'—',overlay:'—',quality:'Not measured',webAudio:'Not reported'};
+ const fields={connection:'Not connected',room:'—',audience:'Idle',managers:'Idle',broadcaster:'—',ducking:'100%',reason:'None',last:'—',error:'—',overlay:'Disabled (baseline test)',quality:'Not measured'};
  let lastStart=null;
  const stamp=()=>new Date().toLocaleTimeString();
  function draw(){
   if(panel?.classList.contains('hidden'))return;
-  health.textContent='V9 audio · '+fields.connection+' | Room: '+fields.room+' | Audience: '+fields.audience+' | Managers: '+fields.managers+' | From: '+fields.broadcaster+' | Duck: '+fields.ducking+' ('+fields.reason+') | Last: '+fields.last+' | Quality: '+fields.quality+' | Error: '+fields.error+' | Overlay: '+fields.overlay+' | Web Audio: '+fields.webAudio;
+  health.textContent='V9 audio · '+fields.connection+' | Room: '+fields.room+' | Audience: '+fields.audience+' | Managers: '+fields.managers+' | From: '+fields.broadcaster+' | Duck: '+fields.ducking+' ('+fields.reason+') | Last: '+fields.last+' | Quality: '+fields.quality+' | Error: '+fields.error+' | Overlay: '+fields.overlay;
   events.textContent='Recent audio events (local):\n'+(history.length?history.map(e=>e.time+'  '+e.message).join('\n'):'None');
  }
  window.commonV9Diag={
